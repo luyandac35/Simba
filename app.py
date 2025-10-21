@@ -1,5 +1,5 @@
 # ==========================================
-# 📊 Streamlit Dashboard for SAHeart & COVID-19 Analysis
+# 📊 Streamlit Dashboard (Merged SAHeart + COVID-19)
 # ==========================================
 import streamlit as st
 import pandas as pd
@@ -7,79 +7,61 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.metrics import accuracy_score, classification_report, mean_squared_error, r2_score
 from prophet import Prophet
 
 # --------------------------------------------
-# 🗂️ Load Datasets
+# 🗂️ Load Merged Dataset
 # --------------------------------------------
 @st.cache_data
 def load_data():
-    heart_df = pd.read_csv("SAHeart.csv")
-    covid_df = pd.read_csv("covid19-za-cumulativetotals.csv")
+    df = pd.read_csv("merged_dataset.csv")  # 👈 ONLY ONE FILE NEEDED
+    df.drop_duplicates(inplace=True)
+    return df
 
-    # Basic cleaning
-    heart_df.drop_duplicates(inplace=True)
-    covid_df.drop_duplicates(inplace=True)
-    
-    # Merge on index (for simplicity)
-    merged_df = pd.concat([heart_df, covid_df.reset_index(drop=True)], axis=1)
-    return heart_df, covid_df, merged_df
+merged_df = load_data()
 
-admission_df, mortality_df, merged_df = load_data()
-
-st.title("📈 Health Data Dashboard: SAHeart & COVID-19 Datasets")
+st.title("📈 Health Data Dashboard (Merged SAHeart & COVID-19)")
 
 # Sidebar
 st.sidebar.header("Navigation")
-page = st.sidebar.radio("Choose a page:", ["📊 Overview", "🩺 SAHeart Analysis", "🦠 COVID-19 Analysis", "🔮 Forecasting"])
+page = st.sidebar.radio("Choose a page:", ["📊 Overview", "🩺 SAHeart Section", "🦠 COVID-19 Section", "🔮 Forecasting"])
 
 # ==========================================
 # 📊 OVERVIEW
 # ==========================================
 if page == "📊 Overview":
     st.header("Dataset Overview")
-    st.write("### SAHeart Dataset Preview")
-    st.dataframe(admission_df.head())
-
-    st.write("### COVID-19 Dataset Preview")
-    st.dataframe(mortality_df.head())
-
-    st.write("### Merged Dataset Preview")
+    st.write("### Preview of the Merged Dataset")
     st.dataframe(merged_df.head())
+    st.write(f"**Shape:** {merged_df.shape}")
+    st.write("**Columns:**", list(merged_df.columns))
 
-    st.write("**Dataset Shapes:**")
-    st.write(f"SAHeart: {admission_df.shape}, COVID-19: {mortality_df.shape}, Merged: {merged_df.shape}")
+    st.write("### Basic Statistics")
+    st.dataframe(merged_df.describe())
 
 # ==========================================
-# 🩺 SAHEART ANALYSIS
+# 🩺 SAHEART SECTION
 # ==========================================
-elif page == "🩺 SAHeart Analysis":
-    st.header("SAHeart Data Exploration")
+elif page == "🩺 SAHeart Section":
+    st.header("SAHeart Data Analysis")
 
-    numeric_cols = admission_df.select_dtypes(include=np.number).columns.tolist()
-    selected_x = st.selectbox("Select X-axis variable:", numeric_cols)
-    selected_y = st.selectbox("Select Y-axis variable:", numeric_cols)
+    if 'chd' in merged_df.columns:
+        heart_df = merged_df.select_dtypes(include=np.number).copy()
+        heart_df = heart_df.dropna(subset=['chd'])
+        
+        X = heart_df.drop('chd', axis=1)
+        y = heart_df['chd']
+        X_scaled = StandardScaler().fit_transform(X)
+        X_train, X_test, y_train, y_test = train_test_split(X_scaled, y, test_size=0.2, random_state=42)
 
-    fig, ax = plt.subplots(figsize=(6,4))
-    sns.scatterplot(data=admission_df, x=selected_x, y=selected_y, ax=ax)
-    st.pyplot(fig)
-
-    # Modeling
-    if st.button("Train Models on SAHeart"):
-        df = admission_df.copy()
-        if 'chd' in df.columns:
-            X = df.drop('chd', axis=1)._get_numeric_data()
-            y = df['chd']
-            scaler = StandardScaler()
-            X_scaled = scaler.fit_transform(X)
-            X_train, X_test, y_train, y_test = train_test_split(X_scaled, y, test_size=0.2, random_state=42)
-
+        if st.button("Train Models (SAHeart)"):
             dt = DecisionTreeClassifier(random_state=42)
             rf = RandomForestClassifier(random_state=42, n_estimators=100)
+
             dt.fit(X_train, y_train)
             rf.fit(X_train, y_train)
 
@@ -91,56 +73,62 @@ elif page == "🩺 SAHeart Analysis":
 
             st.write("### 🌲 Random Forest Accuracy:", accuracy_score(y_test, y_pred_rf))
             st.text(classification_report(y_test, y_pred_rf))
+    else:
+        st.warning("No 'chd' column found in dataset. Please ensure your merged dataset includes SAHeart columns.")
 
 # ==========================================
-# 🦠 COVID-19 ANALYSIS
+# 🦠 COVID-19 SECTION
 # ==========================================
-elif page == "🦠 COVID-19 Analysis":
+elif page == "🦠 COVID-19 Section":
     st.header("COVID-19 Data Analysis")
 
-    if 'date' in mortality_df.columns:
-        mortality_df['date'] = pd.to_datetime(mortality_df['date'], errors='coerce')
+    if 'date' in merged_df.columns:
+        merged_df['date'] = pd.to_datetime(merged_df['date'], errors='coerce')
+    else:
+        st.warning("No 'date' column found — skipping time plots.")
 
-    numeric_cols = mortality_df.select_dtypes(include=np.number).columns.tolist()
-    selected_metric = st.selectbox("Select variable to visualize:", numeric_cols)
+    covid_numeric = merged_df.select_dtypes(include=np.number)
+    if len(covid_numeric.columns) == 0:
+        st.warning("No numeric COVID-19 columns found.")
+    else:
+        selected_metric = st.selectbox("Select variable to visualize:", covid_numeric.columns)
 
-    fig, ax = plt.subplots(figsize=(8,4))
-    plt.plot(mortality_df['date'], mortality_df[selected_metric])
-    plt.title(f"{selected_metric} Over Time")
-    st.pyplot(fig)
+        if 'date' in merged_df.columns:
+            fig, ax = plt.subplots(figsize=(8,4))
+            plt.plot(merged_df['date'], merged_df[selected_metric])
+            plt.title(f"{selected_metric} Over Time")
+            st.pyplot(fig)
 
-    # Simple Regression Example
-    if st.button("Train Models on COVID-19"):
-        df = mortality_df.dropna(subset=[selected_metric]).copy()
-        df = df.select_dtypes(include=[np.number])
-        X = df.drop(selected_metric, axis=1)
-        y = df[selected_metric]
+        if st.button("Train Models (COVID-19)"):
+            df = covid_numeric.dropna(subset=[selected_metric])
+            X = df.drop(selected_metric, axis=1)
+            y = df[selected_metric]
 
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-        dt = DecisionTreeRegressor(random_state=42)
-        rf = RandomForestRegressor(random_state=42, n_estimators=100)
-        dt.fit(X_train, y_train)
-        rf.fit(X_train, y_train)
+            X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+            dt = DecisionTreeRegressor(random_state=42)
+            rf = RandomForestRegressor(random_state=42, n_estimators=100)
+            dt.fit(X_train, y_train)
+            rf.fit(X_train, y_train)
 
-        y_pred_dt = dt.predict(X_test)
-        y_pred_rf = rf.predict(X_test)
+            y_pred_dt = dt.predict(X_test)
+            y_pred_rf = rf.predict(X_test)
 
-        st.write("### 🌳 Decision Tree Performance:")
-        st.write("RMSE:", np.sqrt(mean_squared_error(y_test, y_pred_dt)))
-        st.write("R²:", r2_score(y_test, y_pred_dt))
+            st.write("### 🌳 Decision Tree:")
+            st.write("RMSE:", np.sqrt(mean_squared_error(y_test, y_pred_dt)))
+            st.write("R²:", r2_score(y_test, y_pred_dt))
 
-        st.write("### 🌲 Random Forest Performance:")
-        st.write("RMSE:", np.sqrt(mean_squared_error(y_test, y_pred_rf)))
-        st.write("R²:", r2_score(y_test, y_pred_rf))
+            st.write("### 🌲 Random Forest:")
+            st.write("RMSE:", np.sqrt(mean_squared_error(y_test, y_pred_rf)))
+            st.write("R²:", r2_score(y_test, y_pred_rf))
 
 # ==========================================
-# 🔮 FORECASTING WITH PROPHET
+# 🔮 FORECASTING SECTION
 # ==========================================
 elif page == "🔮 Forecasting":
-    st.header("COVID-19 Case Forecasting with Prophet")
+    st.header("COVID-19 Forecasting with Prophet")
 
-    if 'date' in mortality_df.columns and 'total' in mortality_df.columns:
-        forecast_df = mortality_df[['date', 'total']].rename(columns={'date':'ds', 'total':'y'})
+    if 'date' in merged_df.columns and 'total' in merged_df.columns:
+        forecast_df = merged_df[['date', 'total']].rename(columns={'date':'ds', 'total':'y'})
         forecast_df['ds'] = pd.to_datetime(forecast_df['ds'])
 
         model = Prophet()
@@ -157,4 +145,4 @@ elif page == "🔮 Forecasting":
         fig2 = model.plot_components(forecast)
         st.pyplot(fig2)
     else:
-        st.error("COVID-19 dataset must include 'date' and 'total' columns.")
+        st.error("The merged dataset must include 'date' and 'total' columns for forecasting.")
